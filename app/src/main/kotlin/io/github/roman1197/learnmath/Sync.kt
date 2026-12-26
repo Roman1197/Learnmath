@@ -67,7 +67,8 @@ class SyncManager(private val context: Context, private val store: Store) {
         val link = link(store.now) ?: return true
         return try {
             receive(link, ntfy.poll(link.theirs.name, store.now.channel(link.role).since))
-            sendDue(link)
+            // Роль могли сменить сразу после отправки задания или игры: досылаем и то, что осталось от другой роли.
+            Role.entries.forEach { sendDue(Link(it, link.code)) }
             _online.value = true
             true
         } catch (e: IOException) {
@@ -96,11 +97,13 @@ class SyncManager(private val context: Context, private val store: Store) {
     }
 
     private suspend fun sendDue(link: Link) = sending.withLock {
-        if (link(store.now) != link) return@withLock
-        store.now.channel(link.role).due(System.currentTimeMillis()).forEach { item ->
+        if (store.now.code != link.code) return@withLock
+        val active = store.now.role == link.role
+        // Подтверждения читает только активная роль, поэтому неактивная отправляет по одному разу, без повторов.
+        store.now.channel(link.role).due(System.currentTimeMillis()).filter { active || it.lastSent == 0L }.forEach { item ->
             ntfy.publish(link.mine.name, link.mine.seal(item.envelope))
             store.update {
-                if (link(it) != link) it
+                if (it.code != link.code) it
                 else it.withChannel(link.role, it.channel(link.role).markSent(item.envelope.id, System.currentTimeMillis()))
             }
         }
