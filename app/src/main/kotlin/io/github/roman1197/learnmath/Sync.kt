@@ -28,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -92,6 +93,7 @@ class SyncManager(private val context: Context, private val store: Store) {
             }
             next to (r.ackIds to found)
         }
+        Log.i(TAG, "${link.role}: пришло ${messages.size}, новых событий ${notices.size}")
         notices.forEach { Notify.show(context, it) }
         if (acks.isNotEmpty()) ntfy.publish(link.mine.name, link.mine.seal(Envelope(newId(), Body.Ack(acks))))
     }
@@ -102,6 +104,7 @@ class SyncManager(private val context: Context, private val store: Store) {
         // Подтверждения читает только активная роль, поэтому неактивная отправляет по одному разу, без повторов.
         store.now.channel(link.role).due(System.currentTimeMillis()).filter { active || it.lastSent == 0L }.forEach { item ->
             ntfy.publish(link.mine.name, link.mine.seal(item.envelope))
+            Log.i(TAG, "${link.role}: отправлено ${item.envelope.body::class.simpleName}")
             store.update {
                 if (it.code != link.code) it
                 else it.withChannel(link.role, it.channel(link.role).markSent(item.envelope.id, System.currentTimeMillis()))
@@ -137,7 +140,11 @@ class SyncManager(private val context: Context, private val store: Store) {
             if (syncOnce()) {
                 pause = 2_000L
                 try {
-                    ntfy.stream(link.theirs.name, store.now.channel(link.role).since) { receive(link, listOf(it)) }
+                    coroutineScope {
+                        val catchUp = launch { catchUp(link) }
+                        ntfy.stream(link.theirs.name, store.now.channel(link.role).since) { receive(link, listOf(it)) }
+                        catchUp.cancel()
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: IOException) {
@@ -146,6 +153,21 @@ class SyncManager(private val context: Context, private val store: Store) {
             }
             delay(pause)
             pause = minOf(pause * 2, 5 * 60_000L)
+        }
+    }
+
+    /**
+     * Сервер кладёт сообщения в кэш с задержкой, и отправленное между опросом и открытием потока
+     * не видно ни там, ни там. Поэтому переспрашиваем вскоре после подключения и дальше изредка.
+     */
+    private suspend fun catchUp(link: Link) {
+        for (wait in listOf(3_000L, 10_000L, 30_000L)) {
+            delay(wait)
+            if (link(store.now) == link) syncOnce()
+        }
+        while (true) {
+            delay(10 * 60_000L)
+            if (link(store.now) == link) syncOnce()
         }
     }
 

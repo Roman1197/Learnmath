@@ -85,8 +85,11 @@ class FullCycleTest {
 
             tap("Настройки")
             tap("Перейти в режим ученицы")
-            ui.waitUntilAtLeastOneExists(hasTestTag("task"), 60_000)
-            shot("04-student-home")
+            try {
+                ui.waitUntilAtLeastOneExists(hasTestTag("task"), 60_000)
+            } finally {
+                shot("04-student-home")
+            }
 
             ui.onNodeWithTag("level-MUL-7").performScrollTo().performClick()
             shot("05-boss")

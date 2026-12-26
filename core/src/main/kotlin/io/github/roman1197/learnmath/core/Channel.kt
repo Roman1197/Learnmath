@@ -21,8 +21,8 @@ data class Channel(
 ) {
     fun enqueue(body: Body, id: String = newId()): Channel = copy(outbox = outbox + OutItem(Envelope(id, body)))
 
-    /** С какого момента спрашивать сервер. Запас нужен на случай сообщений, пришедших одновременно. */
-    val since: String get() = if (lastTime == 0L) "all" else (lastTime - 60).toString()
+    /** С какого момента спрашивать сервер. Запас нужен, потому что сообщения попадают в кэш с задержкой. */
+    val since: String get() = if (lastTime == 0L) "all" else (lastTime - 600).toString()
 
     fun due(now: Long): List<OutItem> =
         outbox.filter { it.lastSent == 0L || now - it.lastSent >= RESEND_MS || it.lastSent > now }
