@@ -7,7 +7,9 @@ val build = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toInt() ?
 
 android {
     namespace = "io.github.roman1197.learnmath"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "io.github.roman1197.learnmath"
