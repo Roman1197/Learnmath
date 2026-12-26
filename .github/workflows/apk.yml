@@ -22,6 +22,10 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
+      - name: versions
+        run: |
+          for a in com/android/application/com.android.application.gradle.plugin androidx/compose/compose-bom androidx/activity/activity-compose androidx/core/core-ktx androidx/lifecycle/lifecycle-runtime-compose androidx/work/work-runtime-ktx androidx/test/ext/junit androidx/test/runner; do
+            echo "VER $a $(curl -sL https://dl.google.com/dl/android/maven2/$a/maven-metadata.xml | grep -oE '<version>[^<]+' | cut -c10- | grep -vE 'alpha|beta|rc' | tail -2 | tr '\n' ' ')"; done
       - name: Проверка логики и сборка
         run: ./gradlew :core:test :app:assembleRelease --console=plain
       - run: cp app/build/outputs/apk/release/app-release.apk LearnMath.apk
