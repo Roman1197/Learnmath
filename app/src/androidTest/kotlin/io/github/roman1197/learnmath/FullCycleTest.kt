@@ -76,6 +76,7 @@ class FullCycleTest {
             val code = context.app.store.now.code!!
 
             tap("Новое задание")
+            shot("03a-new-task-top")
             ui.onNodeWithTag("table-7").performScrollTo().performClick()
             ui.onNodeWithTag("table-8").performScrollTo().performClick()
             tap("Деление")
@@ -95,6 +96,7 @@ class FullCycleTest {
             shot("05-boss")
             solve(mistakeAt = 3)
             shot("07-boss-outcome")
+            ui.onNodeWithText("Монстр ускорился: теперь 10 с на пример").assertExists()
             tap("На главную")
 
             ui.onAllNodesWithTag("task").onFirst().performClick()
@@ -104,6 +106,8 @@ class FullCycleTest {
             tap("На главную")
             tap("Мои успехи")
             shot("10-progress")
+            ui.onNodeWithText("Каждый пример").performScrollTo()
+            shot("10b-progress-grid")
             ui.onNodeWithText("←").performClick()
 
             tap("Настройки")
@@ -119,6 +123,15 @@ class FullCycleTest {
             val titles = context.getSystemService(NotificationManager::class.java).activeNotifications
                 .map { it.notification.extras.getString("android.title").orEmpty() }
             assertTrue("$titles", titles.any { it.startsWith("Задание сдано") } && titles.any { it.startsWith("Победа") })
+
+            tap("Статистика")
+            ui.onNodeWithText("Секунд на пример").assertExists()
+            shot("11b-admin-stats")
+            ui.onNodeWithText("←").performClick()
+            tap("Новое задание")
+            tap("Умный подбор")
+            shot("11c-smart-task")
+            ui.onNodeWithText("←").performClick()
 
             ui.onAllNodesWithTag("result").onFirst().performScrollTo().performClick()
             shot("12-result")

@@ -19,13 +19,19 @@ data class AdminData(
     /** Игры без задания: монстры, блиц, тренировки. */
     val freeResults: List<Result> = emptyList(),
     val channel: Channel = Channel(),
+    val journal: Journal = Journal(),
 )
 
 @Serializable
 data class StudentData(
     val name: String = "",
     val tasks: List<ReceivedTask> = emptyList(),
+    val journal: Journal = Journal(),
+    /** Осталось от первой версии, переносится в [journal] при запуске. */
     val stats: Map<String, FactStat> = emptyMap(),
+    val xp: Int = 0,
+    /** Скорость монстров: номер в GameSpec.SPEEDS. */
+    val levelSpeed: Map<String, Int> = emptyMap(),
     val levelStars: Map<String, Int> = emptyMap(),
     val blitzBest: Int = 0,
     val streak: Int = 0,
@@ -33,6 +39,8 @@ data class StudentData(
     val channel: Channel = Channel(),
 ) {
     val totalStars: Int get() = levelStars.values.sum()
+
+    fun speed(level: Level): Int = (levelSpeed[level.id] ?: 0).coerceIn(GameSpec.SPEEDS.indices)
 
     /** Главный монстр открывается, когда побеждены остальные восемь. */
     fun unlocked(level: Level): Boolean =
@@ -58,6 +66,25 @@ data class AppState(
     val student: StudentData = StudentData(),
 ) {
     val instantOn: Boolean get() = instant ?: (role == Role.ADMIN)
+
+    /** Данные первой версии приложения переводит в новый вид, чтобы прогресс не потерялся. */
+    fun migrated(): AppState {
+        var s = this
+        if (student.stats.isNotEmpty()) {
+            s = s.copy(
+                student = student.copy(
+                    journal = student.journal.copy(stats = student.stats + student.journal.stats),
+                    stats = emptyMap(),
+                    xp = maxOf(student.xp, student.stats.values.sumOf { it.right }),
+                ),
+            )
+        }
+        if (admin.journal.days.isEmpty()) {
+            val old = (admin.tasks.flatMap { it.results } + admin.freeResults).sortedBy { it.finishedAt }
+            s = s.copy(admin = s.admin.copy(journal = old.fold(Journal()) { j, r -> j.add(r.decoded, dayOf(r.finishedAt)) }))
+        }
+        return s
+    }
 
     fun channel(r: Role): Channel = if (r == Role.ADMIN) admin.channel else student.channel
 
@@ -98,11 +125,6 @@ data class AppState(
         if (game.answers.isEmpty()) return this
         val spec = game.spec
         val grade = Grade.of(game.answers)
-        val stats = student.stats.toMutableMap()
-        game.answers.forEach { a ->
-            val k = a.question.key
-            stats[k] = (stats[k] ?: FactStat()).record(a.correct, a.ms)
-        }
         val result = Result(
             id = newId(), mode = spec.mode, title = spec.title, answers = AnswerCodec.encode(game.answers),
             finishedAt = now, taskId = spec.taskId, won = if (spec.mode == Mode.BOSS) game.won else null,
@@ -110,6 +132,11 @@ data class AppState(
         val levelStars = spec.levelId?.takeIf { game.stars > 0 }?.let { id ->
             student.levelStars + (id to maxOf(game.stars, student.levelStars[id] ?: 0))
         } ?: student.levelStars
+        val levelSpeed = spec.levelId?.let { id ->
+            val old = student.levelSpeed[id] ?: 0
+            val step = if (game.stars >= 2) 1 else if (game.won) 0 else -1
+            student.levelSpeed + (id to (old + step).coerceIn(GameSpec.SPEEDS.indices))
+        } ?: student.levelSpeed
         val streak = when (student.lastDay) {
             day -> student.streak
             day - 1 -> student.streak + 1
@@ -117,8 +144,10 @@ data class AppState(
         }
         return copy(
             student = student.copy(
-                stats = stats,
+                journal = student.journal.add(game.answers, day),
+                xp = student.xp + PlayerLevel.earned(game),
                 levelStars = levelStars,
+                levelSpeed = levelSpeed,
                 blitzBest = if (spec.mode == Mode.BLITZ) maxOf(student.blitzBest, grade.correct) else student.blitzBest,
                 tasks = student.tasks.map {
                     if (it.task.id == spec.taskId) it.copy(bestPercent = maxOf(grade.percent, it.bestPercent ?: 0)) else it
@@ -149,7 +178,8 @@ data class AppState(
             } else {
                 admin.copy(freeResults = (listOf(body.result) + admin.freeResults).take(MAX_KEPT))
             }
-            copy(admin = next) to Notice.ResultArrived(body.result, sent?.task)
+            val journal = admin.journal.add(body.result.decoded, dayOf(body.result.finishedAt))
+            copy(admin = next.copy(journal = journal)) to Notice.ResultArrived(body.result, sent?.task)
         }
 
         else -> this to null

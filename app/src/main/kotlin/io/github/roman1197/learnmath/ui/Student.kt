@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -23,33 +25,34 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.roman1197.learnmath.LearnApp
 import io.github.roman1197.learnmath.Nav
 import io.github.roman1197.learnmath.Screen
 import io.github.roman1197.learnmath.core.AppState
-import io.github.roman1197.learnmath.core.FactStat
 import io.github.roman1197.learnmath.core.GameSpec
 import io.github.roman1197.learnmath.core.Level
 import io.github.roman1197.learnmath.core.Op
-import io.github.roman1197.learnmath.core.Question
+import io.github.roman1197.learnmath.core.PlayerLevel
 import io.github.roman1197.learnmath.core.StudentData
 import io.github.roman1197.learnmath.core.Task
-import java.time.LocalDate
+import io.github.roman1197.learnmath.today
 
 fun describe(t: Task): String {
     val ops = t.ops.joinToString(" и ") { if (it == Op.MUL) "умножение" else "деление" }
+    if (t.smart) return "приложение само выберет, что повторить. Примеров: ${t.count}" + timeText(t)
     val tables = if (t.tables.size == 8) "вся таблица" else "на " + t.tables.sorted().joinToString(", ")
-    val time = t.secondsPerQuestion?.let { ", $it с на пример" }.orEmpty()
-    return "$ops, $tables. Примеров: ${t.count}$time"
+    return "$ops, $tables. Примеров: ${t.count}" + timeText(t)
 }
+
+private fun timeText(t: Task) =
+    if (t.autoTime) ", время по силам" else t.secondsPerQuestion?.let { ", $it с на пример" }.orEmpty()
 
 @Composable
 fun StudentHome(state: AppState, app: LearnApp, nav: Nav) {
     val s = state.student
     var op by rememberSaveable { mutableStateOf(Op.MUL) }
-    val streak = s.streakOn(LocalDate.now().toEpochDay())
+    val streak = s.streakOn(today())
 
     Page(null, null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -60,8 +63,10 @@ fun StudentHome(state: AppState, app: LearnApp, nav: Nav) {
             SettingsButton(nav)
         }
 
+        LevelBar(s.xp)
+
         s.tasks.filterNot { it.passed }.forEach { r ->
-            Card(Modifier.testTag("task"), fill = Ink.marker, onClick = { nav.play(GameSpec.task(r.task), app) }) {
+            Card(Modifier.testTag("task"), fill = Ink.marker, onClick = { nav.play(GameSpec.task(r.task, s.journal.stats, today()), app) }) {
                 Soft("Задание")
                 Text(r.task.title, style = MaterialTheme.typography.titleMedium)
                 Text(describe(r.task), style = MaterialTheme.typography.bodyMedium)
@@ -75,19 +80,37 @@ fun StudentHome(state: AppState, app: LearnApp, nav: Nav) {
             }
         }
 
+        BigButton("Умная тренировка") { nav.play(GameSpec.smart(s.journal.stats, today()), app) }
+        Soft("20 примеров: что трудно, что пора повторить и немного нового.")
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Choice("Умножение", op == Op.MUL, Modifier.weight(1f)) { op = Op.MUL }
             Choice("Деление", op == Op.DIV, Modifier.weight(1f)) { op = Op.DIV }
         }
         Level.all(op).chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { LevelTile(it, s, Modifier.weight(1f)) { nav.play(GameSpec.boss(it), app) } }
+                row.forEach { LevelTile(it, s, Modifier.weight(1f)) { nav.play(GameSpec.boss(it, s.speed(it)), app) } }
             }
         }
 
-        BigButton("Блиц: 60 секунд") { nav.go(Screen.Practice(true)) }
-        PlainButton("Тренировка без спешки") { nav.go(Screen.Practice(false)) }
+        PlainButton("Блиц: 60 секунд") { nav.go(Screen.Practice(true)) }
+        PlainButton("Тренировка по выбору") { nav.go(Screen.Practice(false)) }
         PlainButton("Мои успехи") { nav.go(Screen.Progress) }
+    }
+}
+
+@Composable
+fun LevelBar(xp: Int) {
+    val p = PlayerLevel.of(xp)
+    val shape = RoundedCornerShape(6.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row {
+            Text("Уровень ${p.level}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Soft("${p.into} из ${p.need} очков")
+        }
+        Box(Modifier.fillMaxWidth().height(12.dp).clip(shape).background(Color.White).border(1.dp, Ink.pen, shape)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(p.into.toFloat() / p.need).background(Ink.violet))
+        }
     }
 }
 
@@ -102,9 +125,12 @@ fun SettingsButton(nav: Nav) = Text(
 private fun LevelTile(level: Level, s: StudentData, modifier: Modifier, onClick: () -> Unit) {
     val stars = s.levelStars[level.id] ?: 0
     val open = s.unlocked(level)
+    val speed = s.speed(level)
     val shape = RoundedCornerShape(16.dp)
     Column(
-        modifier.clip(shape).background(if (stars > 0) Ink.greenSoft else Color.White)
+        modifier.clip(shape).background(
+            if (speed == GameSpec.SPEEDS.lastIndex) Ink.marker else if (stars > 0) Ink.greenSoft else Color.White,
+        )
             .border(2.dp, if (open) Ink.pen else Ink.grid, shape)
             .clickable(enabled = open, onClick = onClick).padding(6.dp).testTag("level-${level.id}"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -118,6 +144,7 @@ private fun LevelTile(level: Level, s: StudentData, modifier: Modifier, onClick:
             if (open) "★".repeat(stars) + "☆".repeat(3 - stars) else "победи всех",
             style = MaterialTheme.typography.bodyMedium, color = if (open) Ink.pen else Ink.soft,
         )
+        if (open) Soft("${GameSpec.SPEEDS[speed]} с")
     }
 }
 
@@ -159,55 +186,4 @@ fun PracticeScreen(blitz: Boolean, state: AppState, app: LearnApp, nav: Nav) {
         }
         if (tables.isEmpty() || ops.isEmpty()) Soft("Выбери хотя бы одно действие и одну таблицу.")
     }
-}
-
-@Composable
-fun ProgressScreen(state: AppState, nav: Nav) {
-    var op by rememberSaveable { mutableStateOf(Op.MUL) }
-    Page("Мои успехи", nav::home) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Choice("Умножение", op == Op.MUL, Modifier.weight(1f)) { op = Op.MUL }
-            Choice("Деление", op == Op.DIV, Modifier.weight(1f)) { op = Op.DIV }
-        }
-        Soft(if (op == Op.MUL) "В клетке ответ: строка × столбец" else "В клетке делимое: раздели его на число строки")
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            GridRow("") { b -> "$b" to null }
-            (2..9).forEach { a ->
-                GridRow("$a") { b -> "${a * b}" to (state.student.stats[Question(a, b, op).key] ?: FactStat(-1)) }
-            }
-        }
-        Legend(Ink.greenSoft, "знаю быстро")
-        Legend(Ink.marker, "ещё учу")
-        Legend(Ink.redSoft, "часто ошибаюсь")
-        Legend(Color.White, "пока не попадалось")
-    }
-}
-
-@Composable
-private fun GridRow(head: String, cell: (Int) -> Pair<String, FactStat?>) = Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-    Cell(head, Color.Transparent, true, Modifier.weight(1f))
-    (2..9).forEach { b ->
-        val (text, stat) = cell(b)
-        val color = when {
-            stat == null -> Color.Transparent
-            stat.box < 0 -> Color.White
-            stat.box >= 4 -> Ink.greenSoft
-            stat.box == 0 -> Ink.redSoft
-            else -> Ink.marker
-        }
-        Cell(text, color, stat == null, Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun Cell(text: String, color: Color, head: Boolean, modifier: Modifier) = Box(
-    modifier.aspectRatio(1f).background(color, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center,
-) {
-    Text(text, style = if (head) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-}
-
-@Composable
-private fun Legend(color: Color, text: String) = Row(verticalAlignment = Alignment.CenterVertically) {
-    Box(Modifier.background(color, RoundedCornerShape(6.dp)).border(1.dp, Ink.soft, RoundedCornerShape(6.dp)).padding(10.dp))
-    Text(text, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium)
 }

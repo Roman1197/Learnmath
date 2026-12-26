@@ -51,7 +51,11 @@ import io.github.roman1197.learnmath.core.Game
 import io.github.roman1197.learnmath.core.GameSpec
 import io.github.roman1197.learnmath.core.Grade
 import io.github.roman1197.learnmath.core.Mode
+import io.github.roman1197.learnmath.core.PlayerLevel
 import io.github.roman1197.learnmath.core.Questions
+import io.github.roman1197.learnmath.core.Level
+import io.github.roman1197.learnmath.core.StudentData
+import io.github.roman1197.learnmath.today
 import io.github.roman1197.learnmath.duration
 import kotlinx.coroutines.delay
 
@@ -113,7 +117,11 @@ fun GameScreen(app: LearnApp, nav: Nav) {
                 Text(typed.ifEmpty { "?" }, style = MaterialTheme.typography.displayLarge, color = if (typed.isEmpty()) Ink.margin else Ink.violet)
             }
             Text(
-                if (game.combo >= 3) "Серия: ${game.combo} подряд!" else " ",
+                when {
+                    game.spec.mode == Mode.BOSS && game.combo >= 5 -> "Серия ${game.combo}! Теперь ${game.limitMs!! / 1000} с на пример"
+                    game.combo >= 3 -> "Серия: ${game.combo} подряд!"
+                    else -> " "
+                },
                 Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium, color = Ink.green, textAlign = TextAlign.Center,
             )
             if (game.spec.mode != Mode.BOSS) Spacer(Modifier.weight(0.3f))
@@ -154,7 +162,7 @@ private fun Header(game: Game, now: Long, onLeave: () -> Unit) = Row(verticalAli
 @Composable
 private fun TimeBar(game: Game, now: Long) {
     val left = game.questionLeft(now) ?: game.totalLeft(now) ?: return
-    val part = left.toFloat() / (game.spec.perQuestionMs ?: game.spec.totalMs!!)
+    val part = left.toFloat() / (game.limitMs ?: game.spec.totalMs!!)
     val shape = RoundedCornerShape(6.dp)
     Box(Modifier.fillMaxWidth().height(12.dp).clip(shape).background(Color.White).border(1.dp, Ink.pen, shape)) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(part.coerceIn(0f, 1f)).background(if (part < 0.3f) Ink.red else Ink.violet))
@@ -225,7 +233,7 @@ fun OutcomeScreen(outcome: Screen.Outcome, state: AppState, app: LearnApp, nav: 
     val title = when (spec.mode) {
         Mode.BOSS -> if (game.won) "Победа!" else "Монстр пока сильнее"
         Mode.TASK -> if (passed == true) "Задание сдано!" else "Почти получилось"
-        Mode.BLITZ -> if (outcome.newRecord) "Новый рекорд!" else "Время!"
+        Mode.BLITZ -> if (state.student.blitzBest > outcome.before.blitzBest) "Новый рекорд!" else "Время!"
         Mode.TRAIN -> "Тренировка закончена"
     }
     Page(null, null) {
@@ -241,6 +249,15 @@ fun OutcomeScreen(outcome: Screen.Outcome, state: AppState, app: LearnApp, nav: 
         if (passed == false) Text("Чтобы сдать, нужно ${spec.passPercent}%.", style = MaterialTheme.typography.bodyLarge)
         if (game.won && game.stars < 3) Soft("Три звезды дают за победу без ошибок и быстрее 5 секунд на пример.")
 
+        SpeedChange(spec, outcome, state)
+        val levelBefore = PlayerLevel.of(outcome.before.xp).level
+        val levelNow = PlayerLevel.of(state.student.xp).level
+        if (levelNow > levelBefore) {
+            Card(fill = Ink.marker) { Text("Новый уровень: $levelNow!", style = MaterialTheme.typography.headlineMedium) }
+        }
+        Soft("+${state.student.xp - outcome.before.xp} очков")
+        LevelBar(state.student.xp)
+
         if (grade.mistakes.isNotEmpty()) {
             Card {
                 Text("Запомни", style = MaterialTheme.typography.titleMedium)
@@ -251,7 +268,35 @@ fun OutcomeScreen(outcome: Screen.Outcome, state: AppState, app: LearnApp, nav: 
             }
         }
         if (state.code != null) Soft("Результат отправлен. Если интернета нет, он уйдёт позже сам.")
-        if (passed != true) PlainButton("Ещё раз") { nav.play(spec, app) }
+        if (passed != true) PlainButton("Ещё раз") { nav.play(again(spec, state.student), app) }
         BigButton("На главную", onClick = nav::home)
+    }
+}
+
+/** Та же игра с учётом того, что изменилось: скорость монстра, набор примеров. */
+private fun again(spec: GameSpec, s: StudentData): GameSpec {
+    val level = spec.levelId?.let(Level::byId)
+    val task = s.tasks.find { it.task.id == spec.taskId }?.task
+    return when {
+        level != null -> GameSpec.boss(level, s.speed(level))
+        task != null -> GameSpec.task(task, s.journal.stats, today())
+        spec.pool != null -> GameSpec.smart(s.journal.stats, today())
+        else -> spec
+    }
+}
+
+@Composable
+private fun SpeedChange(spec: GameSpec, outcome: Screen.Outcome, state: AppState) {
+    val level = spec.levelId?.let(Level::byId) ?: return
+    val before = outcome.before.speed(level)
+    val now = state.student.speed(level)
+    val seconds = GameSpec.SPEEDS[now]
+    when {
+        now > before -> Card(fill = Ink.greenSoft) {
+            Text("Монстр ускорился: теперь $seconds с на пример", style = MaterialTheme.typography.titleMedium)
+        }
+        now < before -> Card {
+            Text("Монстр замедлился: теперь $seconds с на пример", style = MaterialTheme.typography.titleMedium)
+        }
     }
 }

@@ -38,6 +38,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+private const val AUTO = -1
+private const val NO_LIMIT = 0
 private val dateFormat = DateTimeFormatter.ofPattern("dd.MM HH:mm")
 private fun date(ms: Long) = dateFormat.format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
 
@@ -71,6 +73,7 @@ fun AdminHome(state: AppState, online: Boolean?, app: LearnApp, nav: Nav) {
         }
         BackgroundHelp()
         BigButton("Новое задание") { nav.go(Screen.NewTask) }
+        PlainButton("Статистика") { nav.go(Screen.Progress) }
 
         val weak = a.weakSpots()
         if (weak.isNotEmpty()) {
@@ -137,7 +140,8 @@ fun NewTaskScreen(app: LearnApp, nav: Nav) {
     var tables by rememberSaveable { mutableStateOf(listOf<Int>()) }
     var ops by rememberSaveable { mutableStateOf(listOf(Op.MUL)) }
     var count by rememberSaveable { mutableStateOf(20) }
-    var seconds by rememberSaveable { mutableStateOf<Int?>(10) }
+    var seconds by rememberSaveable { mutableStateOf(AUTO) }
+    var smart by rememberSaveable { mutableStateOf(false) }
     var pass by rememberSaveable { mutableStateOf(90) }
     var note by rememberSaveable { mutableStateOf("") }
 
@@ -150,25 +154,36 @@ fun NewTaskScreen(app: LearnApp, nav: Nav) {
     }
 
     Page("Новое задание", nav::home) {
-        OpPicker(ops.toSet()) { ops = it.toList() }
-        Text("Таблицы", style = MaterialTheme.typography.titleMedium)
-        TablePicker(tables.toSet()) { tables = it.sorted() }
-        PlainButton("Вся таблица") { tables = (2..9).toList() }
+        options("Какие примеры", listOf(false to "Выбрать таблицы", true to "Умный подбор"), smart) { smart = it }
+        if (smart) {
+            Soft("Приложение возьмёт то, где чаще ошибки, что пора повторить, и немного нового.")
+        } else {
+            OpPicker(ops.toSet()) { ops = it.toList() }
+            Text("Таблицы", style = MaterialTheme.typography.titleMedium)
+            TablePicker(tables.toSet()) { tables = it.sorted() }
+            PlainButton("Вся таблица") { tables = (2..9).toList() }
+        }
         options("Сколько примеров", listOf(10, 20, 30, 50).map { it to "$it" }, count) { count = it }
-        options("Секунд на пример", listOf(null to "нет", 15 to "15", 10 to "10", 6 to "6"), seconds) { seconds = it }
+        options("Секунд на пример", listOf(AUTO to "авто", NO_LIMIT to "нет", 15 to "15", 10 to "10", 6 to "6"), seconds) { seconds = it }
+        if (seconds == AUTO) Soft("Чем быстрее решаются примеры, тем меньше времени даётся: от 15 до 5 секунд.")
         options("Чтобы сдать, верно", listOf(80, 90, 100).map { it to "$it%" }, pass) { pass = it }
         OutlinedTextField(
             note, { note = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("Сообщение (необязательно)") },
         )
-        BigButton("Отправить задание", enabled = tables.isNotEmpty() && ops.isNotEmpty()) {
+        BigButton("Отправить задание", enabled = smart || (tables.isNotEmpty() && ops.isNotEmpty())) {
             val sign = ops.sorted().joinToString(" и ") { if (it == Op.MUL) "×" else "÷" }
-            val title = if (tables.size == 8) "Вся таблица: $sign" else "Таблица $sign ${tables.joinToString(", ")}"
-            val task = Task(newId(), title, tables, ops, count, seconds, pass, note.trim(), System.currentTimeMillis())
+            val title = if (smart) "Умное задание" else if (tables.size == 8) "Вся таблица: $sign" else "Таблица $sign ${tables.joinToString(", ")}"
+            val task = Task(
+                id = newId(), title = title,
+                tables = if (smart) (2..9).toList() else tables, ops = if (smart) Op.entries else ops,
+                count = count, secondsPerQuestion = seconds.takeIf { it > 0 }, passPercent = pass,
+                note = note.trim(), createdAt = System.currentTimeMillis(), smart = smart, autoTime = seconds == AUTO,
+            )
             app.store.update { it.sendTask(task) }
             app.sync.flush()
             nav.home()
         }
-        if (tables.isEmpty() || ops.isEmpty()) Soft("Выбери действие и хотя бы одну таблицу.")
+        if (!smart && (tables.isEmpty() || ops.isEmpty())) Soft("Выбери действие и хотя бы одну таблицу.")
     }
 }
 

@@ -32,6 +32,10 @@ data class Task(
     val passPercent: Int = 90,
     val note: String = "",
     val createdAt: Long = 0,
+    /** Примеры подбирает телефон ученицы по её ошибкам. */
+    val smart: Boolean = false,
+    /** Время на пример подстраивается под её скорость. */
+    val autoTime: Boolean = false,
 ) {
     /** Не доверяем числам из сети: слишком большое задание уронило бы приложение. */
     val valid: Boolean

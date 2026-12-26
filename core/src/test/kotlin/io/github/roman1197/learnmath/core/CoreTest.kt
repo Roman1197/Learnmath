@@ -56,7 +56,7 @@ class CoreTest {
     fun `picker prefers weak facts and does not repeat`() {
         val pool = Questions.pool(seven, mul)
         val stats = pool.associate { it.key to FactStat(box = 5) } + ("7x8" to FactStat(box = 0))
-        val picker = Picker(pool, stats, Random(1))
+        val picker = Picker(pool, stats, random = Random(1))
         val recent = mutableListOf<String>()
         repeat(500) {
             val k = picker.next(recent).key
@@ -92,7 +92,7 @@ class CoreTest {
 
     @Test
     fun `question timeout counts as a mistake and pauses the clock`() {
-        val g = game(GameSpec.task(task(seconds = 6)))
+        val g = game(GameSpec.task(task(seconds = 6), emptyMap(), 0))
         assertNull(g.tick(5_999).review)
         val late = g.submit(g.question.answer, 6_000)
         assertNull(late.review!!.given)
@@ -201,7 +201,7 @@ class CoreTest {
         student.sync(4 * hour)
         assertEquals(1, student.notices.size)
 
-        val spec = GameSpec.task(student.state.student.tasks.single().task)
+        val spec = GameSpec.task(student.state.student.tasks.single().task, emptyMap(), 100)
         student.state = student.state.finishGame(play(spec) { it == 4 }, 5 * hour, day = 100)
         assertTrue(student.state.student.tasks.single().passed)
         repeat(3) { student.sync(5 * hour); admin.sync(5 * hour) }
@@ -253,6 +253,87 @@ class CoreTest {
         assertTrue(s.student.unlocked(Level(Level.FINAL, Op.MUL)))
         assertEquals(1, s.student.streak)
         assertEquals(s, AppJson.decodeFromString(AppState.serializer(), AppJson.encodeToString(AppState.serializer(), s)))
+    }
+
+    @Test
+    fun `monster speeds up after good wins and slows down after a loss`() {
+        val level = Level(7, Op.MUL)
+        var s = AppState(Role.STUDENT)
+        fun round(step: Long = 2_000, wrong: (Int) -> Boolean = { false }) {
+            s = s.finishGame(play(GameSpec.boss(level, s.student.speed(level)), step, wrong), 0, 10)
+        }
+        round()
+        assertEquals(10, GameSpec.SPEEDS[s.student.speed(level)])
+        round { it == 0 || it == 3 } // одна звезда: скорость та же
+        assertEquals(1, s.student.speed(level))
+        round { true }
+        assertEquals(0, s.student.speed(level))
+        repeat(10) { round() }
+        assertEquals(5, GameSpec.SPEEDS[s.student.speed(level)])
+    }
+
+    @Test
+    fun `combo shortens the time and a mistake gives it back`() {
+        var g = game(GameSpec.boss(Level(7, Op.MUL)))
+        repeat(5) { g = g.submit(g.question.answer, g.askedAt + 4_000) }
+        assertEquals(11_000, g.limitMs)
+        g = g.submit(0, g.askedAt + 100).proceed(0)
+        assertEquals(12_000, g.limitMs)
+        assertEquals(4_000, game(GameSpec.boss(Level(7, Op.MUL), 5)).copy(combo = 30).limitMs)
+    }
+
+    @Test
+    fun `coach starts easy, returns weak and forgotten facts and adds division later`() {
+        val fresh = Coach.pool(emptyMap(), 100)
+        assertTrue(fresh.isNotEmpty() && fresh.all { it.op == Op.MUL && 7 !in listOf(it.a, it.b) })
+
+        val all = Questions.pool((2..9).toList(), mul).associate { it.key to FactStat(box = 5, right = 9, lastDay = 100) }
+        val stats = all + ("7x8" to FactStat(box = 0, lastDay = 100)) + ("6x9" to FactStat(box = 4, lastDay = 80))
+        val keys = Coach.pool(stats, 100).map { it.key }.toSet()
+        assertTrue("7x8" in keys && "6x9" in keys, "$keys")
+        assertTrue(Coach.pool(stats, 100).any { it.op == Op.DIV })
+        assertFalse(Coach.pool(stats, 100).any { it.key == "56:7" }, "деление на факт, который ещё не выучен")
+        assertTrue(keys.size in 8..22)
+    }
+
+    @Test
+    fun `task time follows her pace`() {
+        val pool = Questions.pool(seven, mul)
+        assertEquals(12, Coach.secondsFor(pool, emptyMap()))
+        assertEquals(7, Coach.secondsFor(pool, pool.associate { it.key to FactStat(avgMs = 4_000) }))
+        assertEquals(5, Coach.secondsFor(pool, pool.associate { it.key to FactStat(avgMs = 900) }))
+        val t = task().copy(smart = true, autoTime = true)
+        assertEquals(12_000, GameSpec.task(t, emptyMap(), 1).perQuestionMs)
+        assertTrue(play(GameSpec.task(t, emptyMap(), 1)).finished)
+    }
+
+    @Test
+    fun `journal counts days, weeks and speed gain`() {
+        val q = Questions.pool(seven, mul)
+        fun answers(n: Int, ms: Long) = (0 until n).map { Answer(q[it % q.size], if (it == 0) 0 else q[it % q.size].answer, ms) }
+        val j = Journal().add(answers(20, 6_000), 93).add(answers(10, 4_000), 100).add(answers(10, 4_000), 100)
+        assertEquals(20, j.lastDays(100).last().answered)
+        assertEquals(14, j.lastDays(100).size)
+        assertEquals(2, j.lastDays(100).last().games)
+        assertEquals(90, j.weekPercent(100))
+        assertEquals(2.0, j.faster(100))
+        assertNull(j.faster(93))
+        assertEquals(36 to 64, Journal.keys(Op.MUL).size to Journal.keys(Op.DIV).size)
+        assertEquals(PlayerLevel(1, 59, 60), PlayerLevel.of(59))
+        assertEquals(PlayerLevel(2, 0, 80), PlayerLevel.of(60))
+    }
+
+    @Test
+    fun `progress of the first version is kept`() {
+        val old = """{"role":"STUDENT","student":{"stats":{"7x8":{"box":4,"right":6,"wrong":1}},"levelStars":{"MUL-7":2}}}"""
+        val s = AppJson.decodeFromString<AppState>(old).migrated()
+        assertTrue(s.student.journal.stats.getValue("7x8").mastered)
+        assertEquals(6 to 2, s.student.xp to s.student.totalStars)
+        assertEquals(s, s.migrated())
+
+        val result = Result("r", Mode.TRAIN, "Т", "7*8=56@2000", 1_700_000_000_000)
+        val a = AppState(Role.ADMIN, admin = AdminData(freeResults = listOf(result))).migrated()
+        assertEquals(1, a.admin.journal.days.single().answered)
     }
 
     @Test

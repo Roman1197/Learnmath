@@ -36,7 +36,7 @@ class Store(file: File) {
     val now: AppState get() = flow.value
 
     private fun load(file: File): AppState = try {
-        AppJson.decodeFromString(atomic.readFully().decodeToString())
+        AppJson.decodeFromString<AppState>(atomic.readFully().decodeToString()).migrated()
     } catch (_: FileNotFoundException) {
         AppState()
     } catch (e: Exception) {

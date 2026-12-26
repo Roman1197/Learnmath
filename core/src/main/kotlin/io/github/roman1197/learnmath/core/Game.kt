@@ -23,13 +23,21 @@ data class GameSpec(
     val levelId: String? = null,
     val taskId: String? = null,
     val passPercent: Int? = null,
+    /** Готовый набор примеров. null: все примеры из [tables] и [ops]. */
+    val pool: List<Question>? = null,
 ) {
     companion object {
         const val CRITICAL_MS = 3_000L
 
-        fun boss(level: Level) = GameSpec(
-            Mode.BOSS, level.title, level.tables, listOf(level.op),
-            perQuestionMs = 12_000, hearts = 3, bossHp = 20, levelId = level.id,
+        /** Секунд на пример. Победа с двумя звёздами ускоряет монстра, поражение замедляет. */
+        val SPEEDS = listOf(12, 10, 8, 7, 6, 5)
+
+        /** Быстрее этого успевать набирать ответ уже нельзя. */
+        const val MIN_MS = 4_000L
+
+        fun boss(level: Level, speed: Int = 0) = GameSpec(
+            Mode.BOSS, "${level.title}, ${SPEEDS[speed]} с", level.tables, listOf(level.op),
+            perQuestionMs = SPEEDS[speed] * 1000L, hearts = 3, bossHp = 20, levelId = level.id,
         )
 
         fun blitz(tables: List<Int>, ops: List<Op>) =
@@ -38,11 +46,19 @@ data class GameSpec(
         fun train(tables: List<Int>, ops: List<Op>) =
             GameSpec(Mode.TRAIN, "Тренировка", tables, ops, count = 20)
 
-        fun task(t: Task) = GameSpec(
-            Mode.TASK, t.title, t.tables, t.ops, count = t.count,
-            perQuestionMs = t.secondsPerQuestion?.let { it * 1000L },
-            taskId = t.id, passPercent = t.passPercent,
-        )
+        fun smart(stats: Map<String, FactStat>, day: Long): GameSpec {
+            val pool = Coach.pool(stats, day)
+            return GameSpec(Mode.TRAIN, "Умная тренировка", emptyList(), emptyList(), count = 20, pool = pool)
+        }
+
+        fun task(t: Task, stats: Map<String, FactStat>, day: Long): GameSpec {
+            val pool = if (t.smart) Coach.pool(stats, day) else Questions.pool(t.tables, t.ops)
+            val seconds = if (t.autoTime) Coach.secondsFor(pool, stats) else t.secondsPerQuestion
+            return GameSpec(
+                Mode.TASK, t.title, t.tables, t.ops, count = t.count, perQuestionMs = seconds?.let { it * 1000L },
+                taskId = t.id, passPercent = t.passPercent, pool = pool,
+            )
+        }
     }
 }
 
@@ -60,6 +76,7 @@ data class Level(val table: Int, val op: Op) {
 
     companion object {
         const val FINAL = 10
+        fun byId(id: String): Level? = Op.entries.flatMap { all(it) }.find { it.id == id }
         fun all(op: Op) = (2..FINAL).map { Level(it, op) }
     }
 }
@@ -88,7 +105,13 @@ data class Game(
         maxOf(0, it - spentMs - current)
     }
 
-    fun questionLeft(now: Long): Long? = spec.perQuestionMs?.let {
+    /** Время на текущий пример. Монстр ускоряется на секунду за каждые 5 ответов подряд, ошибка его замедляет. */
+    val limitMs: Long?
+        get() = spec.perQuestionMs?.let {
+            if (spec.mode == Mode.BOSS) maxOf(minOf(it, GameSpec.MIN_MS), it - combo / 5 * 1_000L) else it
+        }
+
+    fun questionLeft(now: Long): Long? = limitMs?.let {
         if (review != null) 0 else maxOf(0, it - (now - askedAt))
     }
 
@@ -148,8 +171,8 @@ data class Game(
         }
 
     companion object {
-        fun start(spec: GameSpec, stats: Map<String, FactStat>, now: Long): Game {
-            val picker = Picker(Questions.pool(spec.tables, spec.ops), stats)
+        fun start(spec: GameSpec, stats: Map<String, FactStat>, now: Long, day: Long = 0): Game {
+            val picker = Picker(spec.pool ?: Questions.pool(spec.tables, spec.ops), stats, day)
             return Game(spec, picker, picker.next(emptyList()), now)
         }
     }

@@ -20,18 +20,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.roman1197.learnmath.core.Game
 import io.github.roman1197.learnmath.core.GameSpec
 import io.github.roman1197.learnmath.core.Role
+import io.github.roman1197.learnmath.core.StudentData
 import io.github.roman1197.learnmath.ui.AdminHome
 import io.github.roman1197.learnmath.ui.GameScreen
 import io.github.roman1197.learnmath.ui.LearnTheme
 import io.github.roman1197.learnmath.ui.NewTaskScreen
 import io.github.roman1197.learnmath.ui.OutcomeScreen
 import io.github.roman1197.learnmath.ui.PracticeScreen
-import io.github.roman1197.learnmath.ui.ProgressScreen
+import io.github.roman1197.learnmath.ui.StatsScreen
 import io.github.roman1197.learnmath.ui.ResultScreen
 import io.github.roman1197.learnmath.ui.SettingsScreen
 import io.github.roman1197.learnmath.ui.SetupScreen
 import io.github.roman1197.learnmath.ui.StudentHome
 import java.time.LocalDate
+
+fun today(): Long = LocalDate.now().toEpochDay()
 
 sealed interface Screen {
     data object Home : Screen
@@ -40,7 +43,8 @@ sealed interface Screen {
     data object NewTask : Screen
     data class Practice(val blitz: Boolean) : Screen
     data class Play(val spec: GameSpec) : Screen
-    data class Outcome(val game: Game, val newRecord: Boolean) : Screen
+    /** [before]: каким был прогресс до этой игры, чтобы показать, что изменилось. */
+    data class Outcome(val game: Game, val before: StudentData) : Screen
     data class ResultDetail(val id: String) : Screen
 }
 
@@ -60,15 +64,15 @@ class Nav : ViewModel() {
     }
 
     fun play(spec: GameSpec, app: LearnApp) {
-        game = Game.start(spec, app.store.now.student.stats, SystemClock.elapsedRealtime())
+        game = Game.start(spec, app.store.now.student.journal.stats, SystemClock.elapsedRealtime(), today())
         screen = Screen.Play(spec)
     }
 
     fun finish(game: Game, app: LearnApp) {
-        val before = app.store.now.student.blitzBest
-        app.store.update { it.finishGame(game, System.currentTimeMillis(), LocalDate.now().toEpochDay()) }
+        val before = app.store.now.student
+        app.store.update { it.finishGame(game, System.currentTimeMillis(), today()) }
         app.sync.flush()
-        screen = Screen.Outcome(game, app.store.now.student.blitzBest > before)
+        screen = Screen.Outcome(game, before)
         this.game = null
     }
 }
@@ -117,7 +121,7 @@ class MainActivity : ComponentActivity() {
             screen is Screen.Practice -> PracticeScreen(screen.blitz, state, app, nav)
             screen is Screen.Play -> GameScreen(app, nav)
             screen is Screen.Outcome -> OutcomeScreen(screen, state, app, nav)
-            screen is Screen.Progress -> ProgressScreen(state, nav)
+            screen is Screen.Progress -> StatsScreen(state, nav)
             state.role == Role.ADMIN -> AdminHome(state, online, app, nav)
             else -> StudentHome(state, app, nav)
         }

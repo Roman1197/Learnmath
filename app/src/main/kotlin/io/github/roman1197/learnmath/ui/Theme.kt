@@ -60,7 +60,7 @@ object Ink {
     val redSoft = Color(0xFFFCDDE1)
     val marker = Color(0xFFFFE36B)
     val violet = Color(0xFF5B49D6)
-    val violetSoft = Color(0xFFE3DFFC)
+    val violetLight = Color(0xFFA79CEB)
 }
 
 private val Hand = FontFamily(
