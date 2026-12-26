@@ -267,11 +267,18 @@ class CoreTest {
         val ntfy = Ntfy()
         val topic = SecureTopic(PairCode.generate(), Role.ADMIN)
         ntfy.publish(topic.name, topic.seal(Envelope("a", Body.NewTask(task()))))
-        delay(1_500)
-        assertEquals("a", topic.open(ntfy.poll(topic.name, "all").single().text)?.id)
+        val polled = withTimeout(20_000) {
+            var list = emptyList<NetMessage>()
+            while (list.isEmpty()) { // в кэш сообщение попадает не сразу
+                delay(1_000)
+                list = ntfy.poll(topic.name, "all")
+            }
+            list
+        }
+        assertEquals("a", topic.open(polled.first().text)?.id)
         val got = mutableListOf<String>()
         withTimeout(30_000) {
-            val job = launch { ntfy.stream(topic.name, "all") { m -> topic.open(m.text)?.let { got += it.id } } }
+            val job = launch { ntfy.stream(topic.name, "all") { m -> topic.open(m.text)?.let { if (it.id !in got) got += it.id } } } // сервер иногда присылает дважды
             delay(2_000)
             ntfy.publish(topic.name, topic.seal(Envelope("b", Body.Ack(listOf("a")))))
             while (got.size < 2) delay(100)
