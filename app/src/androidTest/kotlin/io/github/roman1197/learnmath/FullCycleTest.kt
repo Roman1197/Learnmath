@@ -107,8 +107,11 @@ class FullCycleTest {
             tap("Перейти в режим админа")
             ui.onNodeWithTag("pin").performTextInput(code.take(4))
             ui.onNodeWithText("Перейти").performClick()
-            ui.waitUntilAtLeastOneExists(hasText("Сдано"), 60_000)
-            shot("11-admin-result")
+            try {
+                ui.waitUntilAtLeastOneExists(hasText("Сдано"), 60_000)
+            } finally {
+                shot("11-admin-result")
+            }
 
             val titles = context.getSystemService(NotificationManager::class.java).activeNotifications
                 .map { it.notification.extras.getString("android.title").orEmpty() }

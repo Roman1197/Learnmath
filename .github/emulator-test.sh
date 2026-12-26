@@ -9,4 +9,5 @@ adb shell am instrument -w "$PKG.test/androidx.test.runner.AndroidJUnitRunner" |
 adb pull "/sdcard/Android/data/$PKG/files/shots" . || mkdir -p shots
 adb logcat -d > shots/logcat.txt
 cp result.txt shots/
+grep -E ' (Sync|LiveService|Store|AndroidRuntime|WM-[A-Za-z]+) *:' shots/logcat.txt | tail -60
 grep -q '^OK (' result.txt
