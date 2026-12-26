@@ -60,6 +60,9 @@ class Ntfy(private val baseUrl: String = "https://ntfy.sh") {
                         parse(line)?.let { onMessage(it) }
                     }
                 }
+            } catch (e: IOException) {
+                ensureActive() // сокет закрыла отмена, а не обрыв связи
+                throw e
             } finally {
                 closer.cancel()
             }
