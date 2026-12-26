@@ -21,11 +21,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,8 +88,9 @@ fun LearnTheme(content: @Composable () -> Unit) = MaterialTheme(
         bodyMedium = style(15, 21),
         labelLarge = style(18, 24, true),
     ),
-    content = content,
-)
+) {
+    CompositionLocalProvider(LocalContentColor provides Ink.pen, content = content)
+}
 
 /** Лист в клетку с красными полями справа. */
 fun Modifier.notebook(): Modifier = background(Ink.paper).drawBehind {
